@@ -1,6 +1,6 @@
 import type { ConversionTask } from '@/types';
 import { formatBytes } from '@/lib/imageConverter';
-import { Download, Loader2, AlertCircle, FileImage, Trash2, Split, ArrowRight, Sparkles, Crop, Eraser } from 'lucide-react';
+import { Download, Loader2, AlertCircle, FileImage, Trash2, Split, ArrowRight, Sparkles, Crop, Eraser, SlidersHorizontal } from 'lucide-react';
 
 interface TaskCardProps {
   task: ConversionTask;
@@ -9,11 +9,13 @@ interface TaskCardProps {
   onCompare: (task: ConversionTask) => void;
   onEdit: (task: ConversionTask) => void;
   onToggleBgRemove: (task: ConversionTask) => void;
+  onCustomize: (task: ConversionTask) => void;
 }
 
-export default function TaskCard({ task, onDownload, onRemove, onCompare, onEdit, onToggleBgRemove }: TaskCardProps) {
+export default function TaskCard({ task, onDownload, onRemove, onCompare, onEdit, onToggleBgRemove, onCustomize }: TaskCardProps) {
   const handleDownload = () => onDownload(task);
   const isDone = task.status === 'done' && task.resultBlob && task.resultSize !== undefined;
+  const hasCustomSettings = Boolean(task.customSettings && Object.keys(task.customSettings).length > 0);
   const hasEdits = Boolean(
     task.editConfig &&
       (task.editConfig.rotate !== 0 ||
@@ -60,6 +62,11 @@ export default function TaskCard({ task, onDownload, onRemove, onCompare, onEdit
           <div className="flex items-center gap-2">
             <FileImage className="h-4 w-4 shrink-0 text-blue-400" />
             <p className="truncate text-sm font-semibold text-zinc-100">{task.fileName}</p>
+            {hasCustomSettings && (
+              <span className="shrink-0 rounded-full bg-purple-500/15 border border-purple-500/30 px-2 py-0.5 text-[10px] font-bold text-purple-300">
+                Custom
+              </span>
+            )}
           </div>
 
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
@@ -97,7 +104,21 @@ export default function TaskCard({ task, onDownload, onRemove, onCompare, onEdit
 
       {/* Right: Actions */}
       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-800/60">
-        {/* Quick per-image tools: Crop/Rotate & AI Background Removal */}
+        {/* Quick per-image tools: Custom Settings, Crop/Rotate & AI Background Removal */}
+        <button
+          onClick={() => onCustomize(task)}
+          disabled={task.status === 'processing' || task.isRemovingBg}
+          className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all disabled:opacity-50 ${
+            hasCustomSettings
+              ? 'border-purple-500/40 bg-purple-500/15 text-purple-300 hover:bg-purple-500/25'
+              : 'border-zinc-700/60 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700 hover:text-white'
+          }`}
+          title="Custom format, size & settings for this image"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          <span className="hidden lg:inline">Custom</span>
+        </button>
+
         <button
           onClick={() => onEdit(task)}
           disabled={task.status === 'processing' || task.isRemovingBg}

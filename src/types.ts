@@ -26,6 +26,7 @@ export interface ConversionTask {
   status: TaskStatus;
   error?: string;
   editConfig?: ImageEditConfig;
+  customSettings?: Partial<ConversionSettings>;
   bgRemovedFile?: File;
   bgRemovedPreviewUrl?: string;
   isRemovingBg?: boolean;

@@ -5,6 +5,7 @@ import SettingsBar from '@/components/SettingsBar';
 import TaskCard from '@/components/TaskCard';
 import CompareModal from '@/components/CompareModal';
 import EditImageModal from '@/components/EditImageModal';
+import TaskSettingsModal from '@/components/TaskSettingsModal';
 import {
   convertImage,
   getMimeType,
@@ -64,6 +65,7 @@ export default function App() {
   ]);
   const [comparingTask, setComparingTask] = useState<ConversionTask | null>(null);
   const [editingTask, setEditingTask] = useState<ConversionTask | null>(null);
+  const [customizingTask, setCustomizingTask] = useState<ConversionTask | null>(null);
   const [isZipping, setIsZipping] = useState(false);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [isImportingPdf, setIsImportingPdf] = useState(false);
@@ -153,30 +155,35 @@ export default function App() {
   }, []);
 
   const buildConvertOptions = useCallback(
-    (task?: ConversionTask): ConvertOptions => ({
-      format: settings.format,
-      quality: settings.quality,
-      scale: settings.scale,
-      resizeMode: settings.resizeMode,
-      customWidth: settings.customWidth,
-      customHeight: settings.customHeight,
-      mode: settings.mode,
-      targetSizeKb: settings.targetSizeKb,
-      minSizeKb: settings.minSizeKb,
-      matteColor: settings.matteColor,
-      watermarkMode: settings.watermarkMode,
-      watermarkText: settings.watermarkText,
-      watermarkOpacity: settings.watermarkOpacity,
-      watermarkColor: settings.watermarkColor,
-      watermarkPosition: settings.watermarkPosition,
-      watermarkSize: settings.watermarkSize,
-      watermarkImageUrl: settings.watermarkImageUrl,
-      cornerRadius: settings.cornerRadius,
-      backgroundMode: settings.backgroundMode,
-      backgroundColor: settings.backgroundColor,
-      backgroundColorEnd: settings.backgroundColorEnd,
-      editConfig: task?.editConfig,
-    }),
+    (task?: ConversionTask): ConvertOptions => {
+      const merged = task?.customSettings
+        ? { ...settings, ...task.customSettings }
+        : settings;
+      return {
+        format: merged.format,
+        quality: merged.quality,
+        scale: merged.scale,
+        resizeMode: merged.resizeMode,
+        customWidth: merged.customWidth,
+        customHeight: merged.customHeight,
+        mode: merged.mode,
+        targetSizeKb: merged.targetSizeKb,
+        minSizeKb: merged.minSizeKb,
+        matteColor: merged.matteColor,
+        watermarkMode: merged.watermarkMode,
+        watermarkText: merged.watermarkText,
+        watermarkOpacity: merged.watermarkOpacity,
+        watermarkColor: merged.watermarkColor,
+        watermarkPosition: merged.watermarkPosition,
+        watermarkSize: merged.watermarkSize,
+        watermarkImageUrl: merged.watermarkImageUrl,
+        cornerRadius: merged.cornerRadius,
+        backgroundMode: merged.backgroundMode,
+        backgroundColor: merged.backgroundColor,
+        backgroundColorEnd: merged.backgroundColorEnd,
+        editConfig: task?.editConfig,
+      };
+    },
     [settings]
   );
 
@@ -237,9 +244,8 @@ export default function App() {
     setIsConverting(true);
 
     const run = async () => {
-      const opts = buildConvertOptions();
       for (const task of pending) {
-        await convertTask(task, opts, token);
+        await convertTask(task, buildConvertOptions(task), token);
       }
       if (token === conversionToken.current) setIsConverting(false);
     };
@@ -257,9 +263,8 @@ export default function App() {
     setIsConverting(true);
 
     const run = async () => {
-      const opts = buildConvertOptions();
       for (const task of tasks) {
-        await convertTask(task, opts, token);
+        await convertTask(task, buildConvertOptions(task), token);
       }
       if (token === conversionToken.current) setIsConverting(false);
     };
@@ -346,6 +351,15 @@ export default function App() {
       prev.map((t) => (t.id === taskId ? { ...t, editConfig, status: 'idle' } : t))
     );
   }, []);
+
+  const handleCustomSettingsSave = useCallback(
+    (taskId: string, customSettings: Partial<ConversionSettings> | undefined) => {
+      setTasks((prev) =>
+        prev.map((t) => (t.id === taskId ? { ...t, customSettings, status: 'idle' } : t))
+      );
+    },
+    []
+  );
 
   const handleToggleBgRemove = useCallback(async (task: ConversionTask) => {
     // If already removed, toggle back to original
@@ -597,6 +611,7 @@ export default function App() {
                   onCompare={(t) => setComparingTask(t)}
                   onEdit={(t) => setEditingTask(t)}
                   onToggleBgRemove={handleToggleBgRemove}
+                  onCustomize={(t) => setCustomizingTask(t)}
                 />
               ))}
             </div>
@@ -668,6 +683,17 @@ export default function App() {
           task={editingTask}
           onClose={() => setEditingTask(null)}
           onSave={handleEditSave}
+        />
+      )}
+
+      {/* Per-Image Custom Settings Override Modal */}
+      {customizingTask && (
+        <TaskSettingsModal
+          task={customizingTask}
+          globalSettings={settings}
+          supportedFormats={supportedFormats}
+          onClose={() => setCustomizingTask(null)}
+          onSave={handleCustomSettingsSave}
         />
       )}
     </div>
