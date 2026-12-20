@@ -4,6 +4,7 @@ import DropZone from '@/components/DropZone';
 import SettingsBar from '@/components/SettingsBar';
 import TaskCard from '@/components/TaskCard';
 import CompareModal from '@/components/CompareModal';
+import EditImageModal from '@/components/EditImageModal';
 import {
   convertImage,
   getMimeType,
@@ -12,19 +13,21 @@ import {
   type ConvertOptions,
   ACCEPTED_IMAGE_TYPES,
 } from '@/lib/imageConverter';
-import type { ConversionTask, ConversionSettings } from '@/types';
+import { pdfToImageFiles, imagesToPdf } from '@/lib/pdfUtils';
+import { removeImageBackground } from '@/lib/bgRemoval';
+import type { ConversionTask, ConversionSettings, ImageEditConfig } from '@/types';
 import {
   Download,
   Trash2,
   Loader2,
   Sparkles,
-  Github,
   ShieldCheck,
   Zap,
   Target,
   Maximize2,
   CheckCircle2,
   SlidersHorizontal,
+  FileText,
 } from 'lucide-react';
 
 export default function App() {
@@ -40,8 +43,16 @@ export default function App() {
     targetSizeKb: 100,
     minSizeKb: 10,
     matteColor: '#ffffff',
+    watermarkMode: 'none',
     watermarkText: '',
     watermarkOpacity: 0.5,
+    watermarkColor: '#ffffff',
+    watermarkPosition: 'bottom-right',
+    watermarkSize: 20,
+    cornerRadius: 0,
+    backgroundMode: 'transparent',
+    backgroundColor: '#ffffff',
+    backgroundColorEnd: '#3b82f6',
   });
   const [supportedFormats, setSupportedFormats] = useState<OutputFormat[]>([
     'png',
@@ -52,11 +63,35 @@ export default function App() {
     'svg',
   ]);
   const [comparingTask, setComparingTask] = useState<ConversionTask | null>(null);
+  const [editingTask, setEditingTask] = useState<ConversionTask | null>(null);
   const [isZipping, setIsZipping] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isImportingPdf, setIsImportingPdf] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
-  const [, setGlobalError] = useState<string | null>(null);
+  const [globalError, setGlobalError] = useState<string | null>(null);
 
-  const settingsKey = `${settings.format}-${settings.quality}-${settings.scale}-${settings.resizeMode}-${settings.customWidth}-${settings.customHeight}-${settings.mode}-${settings.targetSizeKb}-${settings.matteColor}-${settings.watermarkText}`;
+  const settingsKey = [
+    settings.format,
+    settings.quality,
+    settings.scale,
+    settings.resizeMode,
+    settings.customWidth,
+    settings.customHeight,
+    settings.mode,
+    settings.targetSizeKb,
+    settings.matteColor,
+    settings.watermarkMode,
+    settings.watermarkText,
+    settings.watermarkOpacity,
+    settings.watermarkColor,
+    settings.watermarkPosition,
+    settings.watermarkSize,
+    settings.watermarkImageUrl ?? '',
+    settings.cornerRadius,
+    settings.backgroundMode,
+    settings.backgroundColor,
+    settings.backgroundColorEnd,
+  ].join('|');
   const lastConvertedKey = useRef('');
   const conversionToken = useRef(0);
 
@@ -75,16 +110,36 @@ export default function App() {
   const generateId = (): string =>
     `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-  const handleFiles = useCallback((fileList: FileList) => {
-    const accepted = Array.from(fileList).filter((file) => {
+  const handleFiles = useCallback(async (fileList: FileList) => {
+    const rawFiles = Array.from(fileList);
+    const pdfFiles = rawFiles.filter(
+      (f) => f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
+    const imageFiles = rawFiles.filter((file) => {
       const type = getMimeType(file);
       return type.startsWith('image/') || ACCEPTED_IMAGE_TYPES.includes(type);
     });
-    if (accepted.length === 0) return;
 
     setGlobalError(null);
 
-    const newTasks: ConversionTask[] = accepted.map((file) => ({
+    const extractedImages: File[] = [...imageFiles];
+    if (pdfFiles.length > 0) {
+      setIsImportingPdf(true);
+      try {
+        for (const pdf of pdfFiles) {
+          const pages = await pdfToImageFiles(pdf, 2);
+          extractedImages.push(...pages);
+        }
+      } catch (err) {
+        setGlobalError(err instanceof Error ? err.message : 'Failed to extract PDF pages.');
+      } finally {
+        setIsImportingPdf(false);
+      }
+    }
+
+    if (extractedImages.length === 0) return;
+
+    const newTasks: ConversionTask[] = extractedImages.map((file) => ({
       id: generateId(),
       file,
       fileName: file.name,
@@ -97,13 +152,45 @@ export default function App() {
     setTasks((prev) => [...prev, ...newTasks]);
   }, []);
 
+  const buildConvertOptions = useCallback(
+    (task?: ConversionTask): ConvertOptions => ({
+      format: settings.format,
+      quality: settings.quality,
+      scale: settings.scale,
+      resizeMode: settings.resizeMode,
+      customWidth: settings.customWidth,
+      customHeight: settings.customHeight,
+      mode: settings.mode,
+      targetSizeKb: settings.targetSizeKb,
+      minSizeKb: settings.minSizeKb,
+      matteColor: settings.matteColor,
+      watermarkMode: settings.watermarkMode,
+      watermarkText: settings.watermarkText,
+      watermarkOpacity: settings.watermarkOpacity,
+      watermarkColor: settings.watermarkColor,
+      watermarkPosition: settings.watermarkPosition,
+      watermarkSize: settings.watermarkSize,
+      watermarkImageUrl: settings.watermarkImageUrl,
+      cornerRadius: settings.cornerRadius,
+      backgroundMode: settings.backgroundMode,
+      backgroundColor: settings.backgroundColor,
+      backgroundColorEnd: settings.backgroundColorEnd,
+      editConfig: task?.editConfig,
+    }),
+    [settings]
+  );
+
   const convertTask = useCallback(
     async (task: ConversionTask, opts: ConvertOptions, token: number) => {
       setTasks((prev) =>
         prev.map((t) => (t.id === task.id ? { ...t, status: 'processing' } : t))
       );
       try {
-        const result = await convertImage(task.file, opts);
+        const sourceFile = task.bgRemovedFile ?? task.file;
+        const result = await convertImage(sourceFile, {
+          ...opts,
+          editConfig: task.editConfig,
+        });
         if (token !== conversionToken.current) return;
         setTasks((prev) =>
           prev.map((t) =>
@@ -150,20 +237,7 @@ export default function App() {
     setIsConverting(true);
 
     const run = async () => {
-      const opts: ConvertOptions = {
-        format: settings.format,
-        quality: settings.quality,
-        scale: settings.scale,
-        resizeMode: settings.resizeMode,
-        customWidth: settings.customWidth,
-        customHeight: settings.customHeight,
-        mode: settings.mode,
-        targetSizeKb: settings.targetSizeKb,
-        minSizeKb: settings.minSizeKb,
-        matteColor: settings.matteColor,
-        watermarkText: settings.watermarkText,
-        watermarkOpacity: settings.watermarkOpacity,
-      };
+      const opts = buildConvertOptions();
       for (const task of pending) {
         await convertTask(task, opts, token);
       }
@@ -183,20 +257,7 @@ export default function App() {
     setIsConverting(true);
 
     const run = async () => {
-      const opts: ConvertOptions = {
-        format: settings.format,
-        quality: settings.quality,
-        scale: settings.scale,
-        resizeMode: settings.resizeMode,
-        customWidth: settings.customWidth,
-        customHeight: settings.customHeight,
-        mode: settings.mode,
-        targetSizeKb: settings.targetSizeKb,
-        minSizeKb: settings.minSizeKb,
-        matteColor: settings.matteColor,
-        watermarkText: settings.watermarkText,
-        watermarkOpacity: settings.watermarkOpacity,
-      };
+      const opts = buildConvertOptions();
       for (const task of tasks) {
         await convertTask(task, opts, token);
       }
@@ -256,12 +317,91 @@ export default function App() {
     }
   }, [tasks, handleDownload, settings.format]);
 
+  const handleExportPdf = useCallback(async () => {
+    const done = tasks.filter((t) => t.status === 'done' && t.resultBlob);
+    if (done.length === 0) return;
+    setIsExportingPdf(true);
+    try {
+      const pdfBlob = await imagesToPdf(done);
+      const url = URL.createObjectURL(pdfBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        done.length === 1
+          ? `${done[0].fileName.replace(/\.[^.]+$/, '')}.pdf`
+          : 'converted-images.pdf';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : 'PDF export failed');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  }, [tasks]);
+
+  const handleEditSave = useCallback((taskId: string, editConfig: ImageEditConfig) => {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, editConfig, status: 'idle' } : t))
+    );
+  }, []);
+
+  const handleToggleBgRemove = useCallback(async (task: ConversionTask) => {
+    // If already removed, toggle back to original
+    if (task.bgRemovedFile) {
+      if (task.bgRemovedPreviewUrl) URL.revokeObjectURL(task.bgRemovedPreviewUrl);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? { ...t, bgRemovedFile: undefined, bgRemovedPreviewUrl: undefined, status: 'idle' }
+            : t
+        )
+      );
+      return;
+    }
+
+    setTasks((prev) =>
+      prev.map((t) => (t.id === task.id ? { ...t, isRemovingBg: true } : t))
+    );
+    try {
+      const noBgFile = await removeImageBackground(task.file);
+      const noBgPreview = URL.createObjectURL(noBgFile);
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                isRemovingBg: false,
+                bgRemovedFile: noBgFile,
+                bgRemovedPreviewUrl: noBgPreview,
+                status: 'idle',
+              }
+            : t
+        )
+      );
+    } catch (err) {
+      setTasks((prev) =>
+        prev.map((t) =>
+          t.id === task.id
+            ? {
+                ...t,
+                isRemovingBg: false,
+                error: err instanceof Error ? err.message : 'Background removal failed',
+              }
+            : t
+        )
+      );
+    }
+  }, []);
+
   const handleRemove = useCallback((id: string) => {
     setTasks((prev) => {
       const task = prev.find((t) => t.id === id);
       if (task) {
         URL.revokeObjectURL(task.previewUrl);
         if (task.resultUrl) URL.revokeObjectURL(task.resultUrl);
+        if (task.bgRemovedPreviewUrl) URL.revokeObjectURL(task.bgRemovedPreviewUrl);
       }
       return prev.filter((t) => t.id !== id);
     });
@@ -272,6 +412,7 @@ export default function App() {
     tasks.forEach((task) => {
       URL.revokeObjectURL(task.previewUrl);
       if (task.resultUrl) URL.revokeObjectURL(task.resultUrl);
+      if (task.bgRemovedPreviewUrl) URL.revokeObjectURL(task.bgRemovedPreviewUrl);
     });
     setTasks([]);
     setIsConverting(false);
@@ -355,8 +496,19 @@ export default function App() {
         </header>
 
         {/* Drop Zone */}
-        <div className="mb-6">
+        <div className="mb-6 space-y-3">
           <DropZone onFiles={handleFiles} />
+          {isImportingPdf && (
+            <div className="flex items-center justify-center gap-2 rounded-xl border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-semibold text-blue-300">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Extracting PDF pages as high-resolution images...</span>
+            </div>
+          )}
+          {globalError && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs font-medium text-red-300">
+              {globalError}
+            </div>
+          )}
         </div>
 
         {/* Conversion Dashboard (Settings + Actions + Task list) */}
@@ -403,6 +555,19 @@ export default function App() {
                   <span>Clear All</span>
                 </button>
                 <button
+                  onClick={handleExportPdf}
+                  disabled={!allDone || isExportingPdf}
+                  className="flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/80 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition-all hover:bg-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Combine converted images into a single PDF"
+                >
+                  {isExportingPdf ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5 text-blue-400" />
+                  )}
+                  <span>{isExportingPdf ? 'Building PDF...' : 'Export PDF'}</span>
+                </button>
+                <button
                   onClick={handleDownloadAll}
                   disabled={!allDone || isZipping}
                   className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white transition-all hover:bg-blue-500 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-600 shadow-lg shadow-blue-600/30 enabled:hover:shadow-blue-500/40"
@@ -430,6 +595,8 @@ export default function App() {
                   onDownload={handleDownload}
                   onRemove={handleRemove}
                   onCompare={(t) => setComparingTask(t)}
+                  onEdit={(t) => setEditingTask(t)}
+                  onToggleBgRemove={handleToggleBgRemove}
                 />
               ))}
             </div>
@@ -492,6 +659,15 @@ export default function App() {
           task={comparingTask}
           onClose={() => setComparingTask(null)}
           onDownload={handleDownload}
+        />
+      )}
+
+      {/* Interactive Crop, Rotate & Flip Modal */}
+      {editingTask && (
+        <EditImageModal
+          task={editingTask}
+          onClose={() => setEditingTask(null)}
+          onSave={handleEditSave}
         />
       )}
     </div>

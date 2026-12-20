@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react';
 import type { OutputFormat } from '@/lib/imageConverter';
 import { FORMAT_OPTIONS } from '@/lib/imageConverter';
-import type { ConversionSettings } from '@/types';
+import type {
+  BackgroundMode,
+  ConversionSettings,
+  WatermarkMode,
+  WatermarkPosition,
+} from '@/types';
 import {
   ImageIcon,
   Gauge,
@@ -13,6 +18,8 @@ import {
   ChevronRight,
   Lock,
   Unlock,
+  Upload,
+  Square,
 } from 'lucide-react';
 
 interface SettingsBarProps {
@@ -478,55 +485,287 @@ export default function SettingsBar({ settings, onChange, supportedFormats }: Se
           className="flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 transition-colors"
         >
           <SlidersHorizontal className="h-3.5 w-3.5 text-blue-400" />
-          <span>Advanced Utilities (Matte Color, Batch Watermark)</span>
+          <span>Advanced Utilities (Corners, Background Fill & Custom Watermark)</span>
           <ChevronRight className={`h-3.5 w-3.5 transition-transform duration-200 ${showAdvanced ? 'rotate-90' : ''}`} />
         </button>
 
         {showAdvanced && (
-          <div className="mt-3.5 grid grid-cols-1 gap-4 rounded-xl bg-zinc-950/60 p-4 border border-zinc-800/60 sm:grid-cols-2">
-            {/* Matte Background Color */}
-            <div className="flex flex-col gap-2">
-              <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Paintbrush className="h-3.5 w-3.5 text-zinc-400" />
-                Matte Background (for JPEG/BMP transparency fill)
-              </label>
-              <div className="flex items-center gap-2">
-                {MATTE_COLORS.map((c) => (
+          <div className="mt-3.5 grid grid-cols-1 gap-4 rounded-xl bg-zinc-950/60 p-4 border border-zinc-800/60 lg:grid-cols-3">
+            {/* 1. Rounded Corners & Matte Color */}
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+                  <Square className="h-3.5 w-3.5 text-blue-400" />
+                  Rounded Corners
+                </label>
+                <span className="text-[11px] font-bold text-blue-400">{settings.cornerRadius}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={50}
+                value={settings.cornerRadius}
+                onChange={(e) => onChange({ ...settings, cornerRadius: Number(e.target.value) })}
+                className="w-full accent-blue-500 cursor-pointer"
+              />
+              <div className="flex gap-1.5">
+                {[0, 10, 25, 50].map((r) => (
                   <button
-                    key={c.value}
-                    onClick={() => onChange({ ...settings, matteColor: c.value })}
-                    className={`h-7 w-7 rounded-lg border transition-all ${
-                      settings.matteColor === c.value
-                        ? 'border-blue-500 ring-2 ring-blue-500/30 scale-110'
-                        : 'border-zinc-700 hover:border-zinc-500'
+                    key={r}
+                    onClick={() => onChange({ ...settings, cornerRadius: r })}
+                    className={`flex-1 rounded-lg py-1 text-[10px] font-semibold transition-all ${
+                      settings.cornerRadius === r
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
                     }`}
-                    style={{ backgroundColor: c.value }}
-                    title={c.label}
-                  />
+                  >
+                    {r === 0 ? 'Sharp' : r === 50 ? 'Circle' : `${r}%`}
+                  </button>
                 ))}
-                <input
-                  type="color"
-                  value={settings.matteColor}
-                  onChange={(e) => onChange({ ...settings, matteColor: e.target.value })}
-                  className="h-7 w-7 rounded-lg bg-transparent border-0 cursor-pointer p-0"
-                  title="Pick custom color"
-                />
+              </div>
+
+              <div className="pt-1 border-t border-zinc-800/60">
+                <label className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 mb-1.5">
+                  <Paintbrush className="h-3 w-3 text-zinc-400" />
+                  JPEG/BMP Matte Color
+                </label>
+                <div className="flex items-center gap-2">
+                  {MATTE_COLORS.map((c) => (
+                    <button
+                      key={c.value}
+                      onClick={() => onChange({ ...settings, matteColor: c.value })}
+                      className={`h-6 w-6 rounded-lg border transition-all ${
+                        settings.matteColor === c.value
+                          ? 'border-blue-500 ring-2 ring-blue-500/30 scale-110'
+                          : 'border-zinc-700 hover:border-zinc-500'
+                      }`}
+                      style={{ backgroundColor: c.value }}
+                      title={c.label}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={settings.matteColor}
+                    onChange={(e) => onChange({ ...settings, matteColor: e.target.value })}
+                    className="h-6 w-6 rounded-lg bg-transparent border-0 cursor-pointer p-0"
+                    title="Pick custom matte color"
+                  />
+                </div>
               </div>
             </div>
 
-            {/* Watermark Tool */}
-            <div className="flex flex-col gap-2">
+            {/* 2. Background Fill / Add Background */}
+            <div className="flex flex-col gap-2.5">
               <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-                <Type className="h-3.5 w-3.5 text-zinc-400" />
-                Batch Text Watermark
+                <Paintbrush className="h-3.5 w-3.5 text-emerald-400" />
+                Background Add / Replace
               </label>
-              <input
-                type="text"
-                placeholder="e.g. © 2026 My Brand"
-                value={settings.watermarkText}
-                onChange={(e) => onChange({ ...settings, watermarkText: e.target.value })}
-                className="rounded-lg bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+              <div className="flex rounded-lg bg-zinc-800 p-0.5 text-[11px] font-semibold">
+                {(['transparent', 'solid', 'gradient'] as BackgroundMode[]).map((bm) => (
+                  <button
+                    key={bm}
+                    onClick={() => onChange({ ...settings, backgroundMode: bm })}
+                    className={`flex-1 rounded-md py-1 capitalize transition-all ${
+                      settings.backgroundMode === bm
+                        ? 'bg-blue-600 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {bm}
+                  </button>
+                ))}
+              </div>
+
+              {settings.backgroundMode === 'solid' && (
+                <div className="flex items-center gap-2 pt-1">
+                  {['#ffffff', '#09090b', '#0284c7', '#ef4444', '#10b981'].map((col) => (
+                    <button
+                      key={col}
+                      onClick={() => onChange({ ...settings, backgroundColor: col })}
+                      className={`h-7 w-7 rounded-lg border transition-all ${
+                        settings.backgroundColor === col
+                          ? 'border-blue-500 ring-2 ring-blue-500/30 scale-110'
+                          : 'border-zinc-700 hover:border-zinc-500'
+                      }`}
+                      style={{ backgroundColor: col }}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={settings.backgroundColor}
+                    onChange={(e) => onChange({ ...settings, backgroundColor: e.target.value })}
+                    className="h-7 w-7 rounded-lg bg-transparent border-0 cursor-pointer p-0"
+                    title="Pick custom background color"
+                  />
+                </div>
+              )}
+
+              {settings.backgroundMode === 'gradient' && (
+                <div className="flex items-center gap-2 pt-1">
+                  <div className="flex items-center gap-1.5 flex-1 rounded-lg bg-zinc-800 px-2 py-1">
+                    <span className="text-[10px] text-zinc-400">Start</span>
+                    <input
+                      type="color"
+                      value={settings.backgroundColor}
+                      onChange={(e) => onChange({ ...settings, backgroundColor: e.target.value })}
+                      className="h-5 w-full rounded bg-transparent border-0 cursor-pointer p-0"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-1 rounded-lg bg-zinc-800 px-2 py-1">
+                    <span className="text-[10px] text-zinc-400">End</span>
+                    <input
+                      type="color"
+                      value={settings.backgroundColorEnd}
+                      onChange={(e) => onChange({ ...settings, backgroundColorEnd: e.target.value })}
+                      className="h-5 w-full rounded bg-transparent border-0 cursor-pointer p-0"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-[10px] text-zinc-500 leading-relaxed">
+                Use &ldquo;Remove BG&rdquo; on any image card, then add a solid color or gradient background here.
+              </p>
+            </div>
+
+            {/* 3. Custom Watermark (Text or Image Logo) */}
+            <div className="flex flex-col gap-2.5">
+              <label className="flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+                <Type className="h-3.5 w-3.5 text-purple-400" />
+                Custom Watermark
+              </label>
+
+              <div className="flex rounded-lg bg-zinc-800 p-0.5 text-[11px] font-semibold">
+                {(['none', 'text', 'image'] as WatermarkMode[]).map((wm) => (
+                  <button
+                    key={wm}
+                    onClick={() => onChange({ ...settings, watermarkMode: wm })}
+                    className={`flex-1 rounded-md py-1 capitalize transition-all ${
+                      settings.watermarkMode === wm
+                        ? 'bg-blue-600 text-white'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {wm}
+                  </button>
+                ))}
+              </div>
+
+              {settings.watermarkMode === 'text' && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="e.g. © 2026 My Brand"
+                    value={settings.watermarkText}
+                    onChange={(e) => onChange({ ...settings, watermarkText: e.target.value })}
+                    className="flex-1 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <input
+                    type="color"
+                    value={settings.watermarkColor}
+                    onChange={(e) => onChange({ ...settings, watermarkColor: e.target.value })}
+                    className="h-7 w-7 rounded-lg bg-transparent border-0 cursor-pointer p-0"
+                    title="Watermark text color"
+                  />
+                </div>
+              )}
+
+              {settings.watermarkMode === 'image' && (
+                <div className="flex items-center gap-2">
+                  <label className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-zinc-700 bg-zinc-800/70 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:border-blue-500 hover:text-white cursor-pointer transition-colors">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>{settings.watermarkImageUrl ? 'Change Logo' : 'Upload Logo PNG/SVG'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          if (typeof reader.result === 'string') {
+                            onChange({ ...settings, watermarkImageUrl: reader.result });
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {settings.watermarkImageUrl && (
+                    <img
+                      src={settings.watermarkImageUrl}
+                      alt="Watermark logo"
+                      className="h-8 w-8 rounded-lg border border-zinc-700 object-contain bg-zinc-900 p-0.5"
+                    />
+                  )}
+                </div>
+              )}
+
+              {settings.watermarkMode !== 'none' && (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                        <span>Opacity</span>
+                        <span>{Math.round(settings.watermarkOpacity * 100)}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        value={Math.round(settings.watermarkOpacity * 100)}
+                        onChange={(e) =>
+                          onChange({ ...settings, watermarkOpacity: Number(e.target.value) / 100 })
+                        }
+                        className="w-full accent-blue-500 cursor-pointer"
+                      />
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-[10px] text-zinc-400 mb-0.5">
+                        <span>Size</span>
+                        <span>{settings.watermarkSize}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={60}
+                        value={settings.watermarkSize}
+                        onChange={(e) =>
+                          onChange({ ...settings, watermarkSize: Number(e.target.value) })
+                        }
+                        className="w-full accent-blue-500 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['top-left', 'Top Left'],
+                        ['top-right', 'Top Right'],
+                        ['center', 'Center'],
+                        ['bottom-left', 'Bot Left'],
+                        ['bottom-right', 'Bot Right'],
+                        ['tile', 'Tile'],
+                      ] as [WatermarkPosition, string][]
+                    ).map(([pos, label]) => (
+                      <button
+                        key={pos}
+                        onClick={() => onChange({ ...settings, watermarkPosition: pos })}
+                        className={`rounded-md py-1 text-[10px] font-semibold transition-all ${
+                          settings.watermarkPosition === pos
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-zinc-800 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

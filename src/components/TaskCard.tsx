@@ -1,17 +1,31 @@
 import type { ConversionTask } from '@/types';
 import { formatBytes } from '@/lib/imageConverter';
-import { Download, Loader2, AlertCircle, CheckCircle2, FileImage, Trash2, Split, ArrowRight, Sparkles } from 'lucide-react';
+import { Download, Loader2, AlertCircle, FileImage, Trash2, Split, ArrowRight, Sparkles, Crop, Eraser } from 'lucide-react';
 
 interface TaskCardProps {
   task: ConversionTask;
   onDownload: (task: ConversionTask) => void;
   onRemove: (id: string) => void;
   onCompare: (task: ConversionTask) => void;
+  onEdit: (task: ConversionTask) => void;
+  onToggleBgRemove: (task: ConversionTask) => void;
 }
 
-export default function TaskCard({ task, onDownload, onRemove, onCompare }: TaskCardProps) {
+export default function TaskCard({ task, onDownload, onRemove, onCompare, onEdit, onToggleBgRemove }: TaskCardProps) {
   const handleDownload = () => onDownload(task);
   const isDone = task.status === 'done' && task.resultBlob && task.resultSize !== undefined;
+  const hasEdits = Boolean(
+    task.editConfig &&
+      (task.editConfig.rotate !== 0 ||
+        task.editConfig.flipH ||
+        task.editConfig.flipV ||
+        (task.editConfig.crop &&
+          (task.editConfig.crop.x > 0.001 ||
+            task.editConfig.crop.y > 0.001 ||
+            task.editConfig.crop.width < 0.999 ||
+            task.editConfig.crop.height < 0.999)))
+  );
+  const hasBgRemoved = Boolean(task.bgRemovedFile);
   const isSmaller = isDone && task.resultSize! < task.fileSize;
   const percentChange = isDone && task.fileSize > 0
     ? Math.abs(Math.round(((task.fileSize - task.resultSize!) / task.fileSize) * 100))
@@ -83,6 +97,41 @@ export default function TaskCard({ task, onDownload, onRemove, onCompare }: Task
 
       {/* Right: Actions */}
       <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-zinc-800/60">
+        {/* Quick per-image tools: Crop/Rotate & AI Background Removal */}
+        <button
+          onClick={() => onEdit(task)}
+          disabled={task.status === 'processing' || task.isRemovingBg}
+          className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all disabled:opacity-50 ${
+            hasEdits
+              ? 'border-blue-500/40 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25'
+              : 'border-zinc-700/60 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700 hover:text-white'
+          }`}
+          title="Crop, Rotate & Flip"
+        >
+          <Crop className="h-3.5 w-3.5" />
+          <span className="hidden md:inline">Edit</span>
+        </button>
+
+        <button
+          onClick={() => onToggleBgRemove(task)}
+          disabled={task.status === 'processing' || task.isRemovingBg}
+          className={`flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all disabled:opacity-60 ${
+            hasBgRemoved
+              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+              : 'border-zinc-700/60 bg-zinc-800/80 text-zinc-300 hover:bg-zinc-700 hover:text-white'
+          }`}
+          title={hasBgRemoved ? 'Restore original background' : 'Remove background (AI)'}
+        >
+          {task.isRemovingBg ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />
+          ) : (
+            <Eraser className="h-3.5 w-3.5" />
+          )}
+          <span className="hidden md:inline">
+            {task.isRemovingBg ? 'Removing...' : hasBgRemoved ? 'BG Off' : 'Remove BG'}
+          </span>
+        </button>
+
         {task.status === 'processing' && (
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-blue-500/10 text-blue-400 text-xs font-semibold">
             <Loader2 className="h-4 w-4 animate-spin" />

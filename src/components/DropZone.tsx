@@ -5,7 +5,7 @@ interface DropZoneProps {
   onFiles: (files: FileList) => void;
 }
 
-const SUPPORTED_PILLS = ['PNG', 'JPG', 'WEBP', 'BMP', 'SVG', 'AVIF'];
+const SUPPORTED_PILLS = ['PNG', 'JPG', 'WEBP', 'BMP', 'SVG', 'AVIF', 'PDF'];
 
 export default function DropZone({ onFiles }: DropZoneProps) {
   const [isDragging, setIsDragging] = useState(false);
@@ -87,7 +87,7 @@ export default function DropZone({ onFiles }: DropZoneProps) {
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,application/pdf,.pdf"
         multiple
         onChange={handleFileChange}
         className="hidden"

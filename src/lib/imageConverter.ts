@@ -1,3 +1,10 @@
+import type {
+  BackgroundMode,
+  ImageEditConfig,
+  WatermarkMode,
+  WatermarkPosition,
+} from '@/types';
+
 export type OutputFormat = 'png' | 'jpeg' | 'webp' | 'bmp' | 'ico' | 'svg' | 'avif';
 
 export interface FormatOption {
@@ -48,8 +55,18 @@ export interface ConvertOptions {
   targetSizeKb?: number;
   minSizeKb?: number;
   matteColor?: string;
+  watermarkMode?: WatermarkMode;
   watermarkText?: string;
   watermarkOpacity?: number;
+  watermarkColor?: string;
+  watermarkPosition?: WatermarkPosition;
+  watermarkSize?: number;
+  watermarkImageUrl?: string;
+  cornerRadius?: number;
+  backgroundMode?: BackgroundMode;
+  backgroundColor?: string;
+  backgroundColorEnd?: string;
+  editConfig?: ImageEditConfig;
 }
 
 export const formatBytes = (bytes: number): string => {
@@ -297,29 +314,205 @@ const canvasToBlob = (
 };
 
 /**
- * Draw custom watermark on the canvas before encoding.
+ * Load an optional image URL (e.g., custom watermark logo).
+ */
+const loadOptionalImage = (url?: string): Promise<HTMLImageElement | null> => {
+  if (!url) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+};
+
+/**
+ * Apply rotate, flip, and crop edits onto an intermediate canvas.
+ */
+const applyEditsToSource = (
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  editConfig?: ImageEditConfig
+): { source: CanvasImageSource; width: number; height: number } => {
+  if (!editConfig) return { source, width: srcW, height: srcH };
+  const { rotate, flipH, flipV, crop } = editConfig;
+  const hasTransform = rotate !== 0 || flipH || flipV;
+  const hasCrop =
+    crop &&
+    (crop.x > 0.001 ||
+      crop.y > 0.001 ||
+      crop.width < 0.999 ||
+      crop.height < 0.999);
+
+  if (!hasTransform && !hasCrop) {
+    return { source, width: srcW, height: srcH };
+  }
+
+  // Step 1: Apply rotation & flips
+  const isRotated90 = rotate === 90 || rotate === 270;
+  const rotW = isRotated90 ? srcH : srcW;
+  const rotH = isRotated90 ? srcW : srcH;
+
+  const rotCanvas = document.createElement('canvas');
+  rotCanvas.width = rotW;
+  rotCanvas.height = rotH;
+  const rotCtx = rotCanvas.getContext('2d', { colorSpace: 'srgb' });
+  if (!rotCtx) return { source, width: srcW, height: srcH };
+
+  rotCtx.save();
+  rotCtx.translate(rotW / 2, rotH / 2);
+  if (rotate !== 0) rotCtx.rotate((rotate * Math.PI) / 180);
+  rotCtx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+  rotCtx.drawImage(source, -srcW / 2, -srcH / 2, srcW, srcH);
+  rotCtx.restore();
+
+  if (!hasCrop || !crop) {
+    return { source: rotCanvas, width: rotW, height: rotH };
+  }
+
+  // Step 2: Apply normalized crop
+  const cx = Math.max(0, Math.round(crop.x * rotW));
+  const cy = Math.max(0, Math.round(crop.y * rotH));
+  const cw = Math.max(1, Math.min(rotW - cx, Math.round(crop.width * rotW)));
+  const ch = Math.max(1, Math.min(rotH - cy, Math.round(crop.height * rotH)));
+
+  const cropCanvas = document.createElement('canvas');
+  cropCanvas.width = cw;
+  cropCanvas.height = ch;
+  const cropCtx = cropCanvas.getContext('2d', { colorSpace: 'srgb' });
+  if (!cropCtx) return { source: rotCanvas, width: rotW, height: rotH };
+
+  cropCtx.drawImage(rotCanvas, cx, cy, cw, ch, 0, 0, cw, ch);
+  return { source: cropCanvas, width: cw, height: ch };
+};
+
+/**
+ * Draw custom text or image watermark on the canvas before encoding.
  */
 const applyWatermark = (
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  text?: string,
-  opacity: number = 0.5
+  options?: ConvertOptions,
+  watermarkImg?: HTMLImageElement | null
 ) => {
-  if (!text || !text.trim()) return;
-  ctx.save();
-  const fontSize = Math.max(16, Math.round(width * 0.035));
-  ctx.font = `600 ${fontSize}px sans-serif`;
-  ctx.fillStyle = `rgba(255, 255, 255, ${opacity})`;
-  ctx.strokeStyle = `rgba(0, 0, 0, ${opacity * 0.75})`;
-  ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.1));
-  const padding = fontSize * 0.8;
-  const metrics = ctx.measureText(text);
-  const x = width - metrics.width - padding;
-  const y = height - padding;
-  ctx.strokeText(text, x, y);
-  ctx.fillText(text, x, y);
-  ctx.restore();
+  if (!options) return;
+  const mode = options.watermarkMode ?? (options.watermarkText ? 'text' : 'none');
+  if (mode === 'none') return;
+
+  const opacity = options.watermarkOpacity ?? 0.5;
+  const position = options.watermarkPosition ?? 'bottom-right';
+  const sizePct = options.watermarkSize ?? 20;
+
+  if (mode === 'image' && watermarkImg) {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    const targetW = Math.max(16, Math.round(width * (sizePct / 100)));
+    const aspect = watermarkImg.naturalHeight / Math.max(1, watermarkImg.naturalWidth);
+    const targetH = Math.max(16, Math.round(targetW * aspect));
+    const pad = Math.max(10, Math.round(Math.min(width, height) * 0.03));
+
+    if (position === 'tile') {
+      const gapX = targetW + pad * 2;
+      const gapY = targetH + pad * 2;
+      for (let y = pad; y < height; y += gapY) {
+        for (let x = pad; x < width; x += gapX) {
+          ctx.drawImage(watermarkImg, x, y, targetW, targetH);
+        }
+      }
+    } else {
+      let x = width - targetW - pad;
+      let y = height - targetH - pad;
+      if (position === 'bottom-left') {
+        x = pad;
+        y = height - targetH - pad;
+      } else if (position === 'top-right') {
+        x = width - targetW - pad;
+        y = pad;
+      } else if (position === 'top-left') {
+        x = pad;
+        y = pad;
+      } else if (position === 'center') {
+        x = Math.round((width - targetW) / 2);
+        y = Math.round((height - targetH) / 2);
+      }
+      ctx.drawImage(watermarkImg, x, y, targetW, targetH);
+    }
+    ctx.restore();
+    return;
+  }
+
+  const text = options.watermarkText;
+  if (mode === 'text' && text && text.trim()) {
+    ctx.save();
+    ctx.globalAlpha = opacity;
+    const fontSize = Math.max(14, Math.round(width * (sizePct / 400)));
+    ctx.font = `600 ${fontSize}px sans-serif`;
+    ctx.fillStyle = options.watermarkColor || '#ffffff';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.lineWidth = Math.max(1.5, Math.round(fontSize * 0.08));
+    const pad = Math.max(12, Math.round(fontSize * 0.8));
+    const metrics = ctx.measureText(text);
+    const textW = metrics.width;
+
+    if (position === 'tile') {
+      const stepX = Math.max(textW + pad * 2.5, fontSize * 5);
+      const stepY = Math.max(fontSize * 3.5, pad * 3);
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(-Math.PI / 6);
+      for (let y = -height; y < height; y += stepY) {
+        for (let x = -width; x < width; x += stepX) {
+          ctx.strokeText(text, x, y);
+          ctx.fillText(text, x, y);
+        }
+      }
+    } else {
+      let x = width - textW - pad;
+      let y = height - pad;
+      if (position === 'bottom-left') {
+        x = pad;
+        y = height - pad;
+      } else if (position === 'top-right') {
+        x = width - textW - pad;
+        y = pad + fontSize;
+      } else if (position === 'top-left') {
+        x = pad;
+        y = pad + fontSize;
+      } else if (position === 'center') {
+        x = Math.round((width - textW) / 2);
+        y = Math.round((height + fontSize * 0.7) / 2);
+      }
+      ctx.strokeText(text, x, y);
+      ctx.fillText(text, x, y);
+    }
+    ctx.restore();
+  }
+};
+
+/**
+ * Draw a rounded rectangle path for corner clipping.
+ */
+const clipRoundedRect = (
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  radiusPct: number
+) => {
+  const maxR = Math.min(w, h) / 2;
+  const r = Math.min(maxR, Math.max(0, maxR * (radiusPct / 50)));
+  ctx.beginPath();
+  ctx.moveTo(r, 0);
+  ctx.lineTo(w - r, 0);
+  ctx.quadraticCurveTo(w, 0, w, r);
+  ctx.lineTo(w, h - r);
+  ctx.quadraticCurveTo(w, h, w - r, h);
+  ctx.lineTo(r, h);
+  ctx.quadraticCurveTo(0, h, 0, h - r);
+  ctx.lineTo(0, r);
+  ctx.quadraticCurveTo(0, 0, r, 0);
+  ctx.closePath();
+  ctx.clip();
 };
 
 /**
@@ -333,7 +526,8 @@ const renderHighQualityCanvas = (
   dstWidth: number,
   dstHeight: number,
   format: OutputFormat,
-  options?: ConvertOptions
+  options?: ConvertOptions,
+  watermarkImg?: HTMLImageElement | null
 ): HTMLCanvasElement => {
   let curWidth = srcWidth;
   let curHeight = srcHeight;
@@ -368,24 +562,37 @@ const renderHighQualityCanvas = (
   finalCtx.imageSmoothingEnabled = true;
   finalCtx.imageSmoothingQuality = 'high';
 
-  // For JPEG/BMP without alpha support, fill custom or clean matte
+  const bgMode = options?.backgroundMode ?? 'transparent';
+  const radiusPct = options?.cornerRadius ?? 0;
+
+  // For JPEG/BMP without alpha support, fill matte color underneath everything
   if (format === 'jpeg' || format === 'bmp') {
     finalCtx.fillStyle = options?.matteColor || '#ffffff';
     finalCtx.fillRect(0, 0, dstWidth, dstHeight);
   }
 
+  finalCtx.save();
+  if (radiusPct > 0) {
+    clipRoundedRect(finalCtx, dstWidth, dstHeight, radiusPct);
+  }
+
+  // Optional custom background fill (solid or gradient)
+  if (bgMode === 'solid') {
+    finalCtx.fillStyle = options?.backgroundColor || '#ffffff';
+    finalCtx.fillRect(0, 0, dstWidth, dstHeight);
+  } else if (bgMode === 'gradient') {
+    const grad = finalCtx.createLinearGradient(0, 0, dstWidth, dstHeight);
+    grad.addColorStop(0, options?.backgroundColor || '#3b82f6');
+    grad.addColorStop(1, options?.backgroundColorEnd || '#8b5cf6');
+    finalCtx.fillStyle = grad;
+    finalCtx.fillRect(0, 0, dstWidth, dstHeight);
+  }
+
   finalCtx.drawImage(curSource, 0, 0, dstWidth, dstHeight);
 
-  // Apply optional watermark
-  if (options?.watermarkText) {
-    applyWatermark(
-      finalCtx,
-      dstWidth,
-      dstHeight,
-      options.watermarkText,
-      options.watermarkOpacity ?? 0.5
-    );
-  }
+  // Apply optional watermark inside clipped region
+  applyWatermark(finalCtx, dstWidth, dstHeight, options, watermarkImg);
+  finalCtx.restore();
 
   return finalCanvas;
 };
@@ -431,18 +638,31 @@ const convertSvg = async (
       el.src = svgUrl;
     });
 
+    const watermarkImg = await loadOptionalImage(
+      options.watermarkMode === 'image' ? options.watermarkImageUrl : undefined
+    );
+    const edited = applyEditsToSource(img, naturalW, naturalH, options.editConfig);
+    const srcW = edited.width;
+    const srcH = edited.height;
+
     let currentScale = options.scale;
-    let width = Math.max(1, Math.round(naturalW * currentScale));
-    let height = Math.max(1, Math.round(naturalH * currentScale));
+    let width = Math.max(1, Math.round(srcW * currentScale));
+    let height = Math.max(1, Math.round(srcH * currentScale));
+
+    if (options.resizeMode === 'dimensions' && options.customWidth && options.customHeight) {
+      width = Math.max(1, Math.round(options.customWidth));
+      height = Math.max(1, Math.round(options.customHeight));
+    }
 
     let canvas = renderHighQualityCanvas(
-      img,
-      naturalW,
-      naturalH,
+      edited.source,
+      srcW,
+      srcH,
       width,
       height,
       options.format,
-      options
+      options,
+      watermarkImg
     );
 
     let blob = await canvasToBlob(canvas, options.format, options.quality);
@@ -472,9 +692,9 @@ const convertSvg = async (
         if (bestBlob.size > targetBytes && currentScale > 0.2) {
           while (bestBlob.size > targetBytes && currentScale > 0.2) {
             currentScale *= 0.8;
-            width = Math.max(1, Math.round(naturalW * currentScale));
-            height = Math.max(1, Math.round(naturalH * currentScale));
-            canvas = renderHighQualityCanvas(img, naturalW, naturalH, width, height, options.format, options);
+            width = Math.max(1, Math.round(srcW * currentScale));
+            height = Math.max(1, Math.round(srcH * currentScale));
+            canvas = renderHighQualityCanvas(edited.source, srcW, srcH, width, height, options.format, options, watermarkImg);
             bestBlob = await canvasToBlob(canvas, options.format, 40);
           }
         }
@@ -511,9 +731,16 @@ export const convertImage = async (
   }
 
   const img = await loadImageElement(file);
+  const watermarkImg = await loadOptionalImage(
+    options.watermarkMode === 'image' ? options.watermarkImageUrl : undefined
+  );
+  const edited = applyEditsToSource(img, img.naturalWidth, img.naturalHeight, options.editConfig);
+  const srcW = edited.width;
+  const srcH = edited.height;
+
   let currentScale = options.scale;
-  let width = Math.max(1, Math.round(img.naturalWidth * currentScale));
-  let height = Math.max(1, Math.round(img.naturalHeight * currentScale));
+  let width = Math.max(1, Math.round(srcW * currentScale));
+  let height = Math.max(1, Math.round(srcH * currentScale));
 
   if (options.resizeMode === 'dimensions' && options.customWidth && options.customHeight) {
     width = Math.max(1, Math.round(options.customWidth));
@@ -521,13 +748,14 @@ export const convertImage = async (
   }
 
   let canvas = renderHighQualityCanvas(
-    img,
-    img.naturalWidth,
-    img.naturalHeight,
+    edited.source,
+    srcW,
+    srcH,
     width,
     height,
     options.format,
-    options
+    options,
+    watermarkImg
   );
 
   let blob = await canvasToBlob(canvas, options.format, options.quality);
@@ -541,11 +769,11 @@ export const convertImage = async (
       // Pre-scale large smartphone photos if target budget is tight (e.g. <= 50 KB) and not in fixed dimension mode
       if (options.resizeMode !== 'dimensions' && targetBytes <= 50 * 1024 && (width > 1200 || height > 1200)) {
         const maxDim = targetBytes <= 25 * 1024 ? 600 : 900;
-        const autoScale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
+        const autoScale = Math.min(1, maxDim / Math.max(srcW, srcH));
         currentScale = Math.min(currentScale, autoScale);
-        width = Math.max(1, Math.round(img.naturalWidth * currentScale));
-        height = Math.max(1, Math.round(img.naturalHeight * currentScale));
-        canvas = renderHighQualityCanvas(img, img.naturalWidth, img.naturalHeight, width, height, options.format, options);
+        width = Math.max(1, Math.round(srcW * currentScale));
+        height = Math.max(1, Math.round(srcH * currentScale));
+        canvas = renderHighQualityCanvas(edited.source, srcW, srcH, width, height, options.format, options, watermarkImg);
       }
 
       let low = 10;
@@ -568,9 +796,9 @@ export const convertImage = async (
       if (options.resizeMode !== 'dimensions') {
         while (bestBlob.size > targetBytes && currentScale > 0.08) {
           currentScale *= 0.85;
-          width = Math.max(1, Math.round(img.naturalWidth * currentScale));
-          height = Math.max(1, Math.round(img.naturalHeight * currentScale));
-          canvas = renderHighQualityCanvas(img, img.naturalWidth, img.naturalHeight, width, height, options.format, options);
+          width = Math.max(1, Math.round(srcW * currentScale));
+          height = Math.max(1, Math.round(srcH * currentScale));
+          canvas = renderHighQualityCanvas(edited.source, srcW, srcH, width, height, options.format, options, watermarkImg);
           bestBlob = await canvasToBlob(canvas, options.format, 65);
         }
       }
@@ -581,9 +809,9 @@ export const convertImage = async (
       if (options.resizeMode !== 'dimensions') {
         while (blob.size > targetBytes && currentScale > 0.08) {
           currentScale *= 0.82;
-          width = Math.max(1, Math.round(img.naturalWidth * currentScale));
-          height = Math.max(1, Math.round(img.naturalHeight * currentScale));
-          canvas = renderHighQualityCanvas(img, img.naturalWidth, img.naturalHeight, width, height, options.format, options);
+          width = Math.max(1, Math.round(srcW * currentScale));
+          height = Math.max(1, Math.round(srcH * currentScale));
+          canvas = renderHighQualityCanvas(edited.source, srcW, srcH, width, height, options.format, options, watermarkImg);
           blob = await canvasToBlob(canvas, options.format, options.quality);
         }
       }
